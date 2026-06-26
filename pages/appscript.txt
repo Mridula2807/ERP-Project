@@ -1,0 +1,490 @@
+const FOLDER_ID = "1ytw7wX-6EJgeEn-g830KSr9p4LTdgneR";
+const INVOICE_FOLDER_ID = "1zmzUkZ5Eop9vhDO4ELghymxZPzSDLdPO";
+const SPREADSHEET_ID = '1Y0zpyo05PKL2RFhAIGgZjt_xabexJ8m6tQzWJuYoV0o';
+const BILL_SHEET = "payment1";
+const FORM_SHEET = "enquiry1";
+/* ---------- IMAGE SAVE FUNCTION ---------- */
+function saveImage(base64) {
+  if (!base64) return "";
+  const parts = base64.split(",");  
+  const match = parts[0].match(/:(.*?);/);
+  const mime = match ? match[1] : "image/png";
+  const bytes = Utilities.base64Decode(parts[1]);
+  const blob = Utilities.newBlob(bytes, mime, "profile_" + Date.now());
+  const folder = DriveApp.getFolderById(FOLDER_ID);
+  const file = folder.createFile(blob);
+  file.setSharing(DriveApp.Access.ANYONE_WITH_LINK, DriveApp.Permission.VIEW);
+  return "https://drive.google.com/thumbnail?id=" + file.getId() + "&sz=w500";
+}
+function generateRegisterId(sheet) {
+
+  const lastRow = sheet.getLastRow();
+
+  if (lastRow < 2) {
+    return "IGT001";
+  }
+
+  const lastId = sheet.getRange(lastRow, 2).getValue(); // Column 2 = Register ID
+
+  if (!lastId || !lastId.toString().startsWith("IGT")) {
+    return "IGT001";
+  }
+
+  const lastNumber = parseInt(lastId.toString().replace("IGT", "")) || 0;
+
+  const newNumber = lastNumber + 1;
+
+  return "IGT" + newNumber.toString().padStart(3, "0");
+}
+/* ---------- POST ---------- */
+function doPost(e) {
+  
+  try {
+    Logger.log("POST DATA: " + e.postData.contents);
+    const data = JSON.parse(e.postData.contents);
+    /* ================================
+   SAVE INVOICE IMAGE TO DRIVE
+================================ */
+
+if (data.action === "saveInvoice") {
+
+  const base64 = data.image.split(",")[1];
+
+  const blob = Utilities.newBlob(
+    Utilities.base64Decode(base64),
+    "image/png",
+    "Invoice_" + Date.now() + ".png"
+  );
+
+  const folder = DriveApp.getFolderById(INVOICE_FOLDER_ID);
+
+  const file = folder.createFile(blob);
+
+  file.setSharing(DriveApp.Access.ANYONE_WITH_LINK, DriveApp.Permission.VIEW);
+
+  return ContentService
+    .createTextOutput(JSON.stringify({
+      success: true,
+      fileUrl: file.getUrl()
+    }))
+    .setMimeType(ContentService.MimeType.JSON);
+}
+    const ss = SpreadsheetApp.openById(SPREADSHEET_ID);
+
+    /* =====================================================
+       1️⃣ PAYMENT SHEET LOGIC (Sheet Name: Payment)
+    ===================================================== */
+    if (data.paymentType !== undefined)  {
+
+      let paymentSheet = ss.getSheetByName(BILL_SHEET);
+
+      // Create sheet if not exists
+      if (!paymentSheet) {
+        paymentSheet = ss.insertSheet(BILL_SHEET);
+        const headers = [
+          'Timestamp', 'Register ID', 'Enquiry No', 'Name', 'Contact', 'Email', 'Address',
+          'Course Name', 'Base Fee', 'Discount %', 'Final Fee', 'Cash Paid',
+          'Payment Type', 'Method', 'Advance amount','Advance date','M1 Amount', 'M1 Date', 'M2 Amount', 'M2 Date',
+          'M3 Amount', 'M3 Date', 'M4 Amount', 'M4 Date','Fees paid','Balance amt', 'Payment ID','Invoice URL'
+        ];
+        paymentSheet.getRange(1, 1, 1, headers.length)
+          .setValues([headers])
+          .setFontWeight("bold");
+      }
+
+  
+ const timestamp = new Date(); 
+ // 🔥 Generate Register ID only for NEW entry
+let newRegisterId;
+
+if (data.rowNumber) {
+  newRegisterId = data.registerid;
+} else {
+  newRegisterId = generateRegisterId(paymentSheet);
+}
+
+// 🔹 Generate Next Invoice ID (No Repeat Logic)
+
+let idColumn = [];
+if (paymentSheet.getLastRow() > 1) {
+  idColumn = paymentSheet
+    .getRange(2, 27, paymentSheet.getLastRow() - 1)
+    .getValues();
+}
+
+let maxNumber = 0;
+
+idColumn.forEach(row => {
+
+  if (row[0]) {
+
+    const ids = row[0].toString().split(",");
+
+    ids.forEach(id => {
+
+      const cleanId = id.trim().replace("INVOICE", "");
+      const num = parseInt(cleanId);
+
+      if (!isNaN(num) && num > maxNumber) {
+        maxNumber = num;
+      }
+
+    });
+  }
+
+});
+
+const nextNumber = maxNumber + 1;
+
+const payId = "INVOICE" + String(nextNumber).padStart(3, '0');
+// 🔹 Append Payment Method (No Overwrite)
+
+let existingMethods = "";
+
+if (data.rowNumber && data.rowNumber !== "")  {
+  existingMethods = paymentSheet.getRange(data.rowNumber, 14).getValue();
+}
+
+let finalPaymentMethod = data.paymentMethod || "";
+
+if (existingMethods && data.paymentMethod) {
+  finalPaymentMethod = existingMethods + ", " + data.paymentMethod;
+}
+  let existingPaymentIds = ""; 
+  
+  if (data.rowNumber) { 
+  existingPaymentIds = paymentSheet.getRange(data.rowNumber, 27).getValue(); } 
+  let finalPaymentId = payId;
+  if (existingPaymentIds) { finalPaymentId = existingPaymentIds + ", " + payId; } 
+
+
+const rowData = [
+  timestamp,
+  newRegisterId,
+  data.enquiryNumber || '',
+  data.name || '',
+  data.contact || '',
+  data.email || '',
+  data.address || '',
+  data.course || '',
+  data.courseFees || 0,
+  data.discountPercent || 0,
+  data.finalFee || 0,
+  data.cashPaid || 0,
+  data.paymentType || '',
+  finalPaymentMethod,
+  data.advanceAmount || 0, data.advanceDate || '',
+  data.month1Amount || 0, data.month1Date || '',
+  data.month2Amount || 0, data.month2Date || '',
+  data.month3Amount || 0, data.month3Date || '',
+  data.month4Amount || 0, data.month4Date || '',
+  data.feespaid || 0,
+  data.balanceamt || 0,
+  finalPaymentId,
+  data.invoiceUrl || ""
+];
+
+if (data.rowNumber) {
+
+     const existingRow =
+      paymentSheet.getRange(data.rowNumber, 1, 1, 27).getValues()[0];
+
+    existingRow[11] = data.cashPaid;
+    existingRow[24] = data.feespaid;
+    existingRow[25] = data.balanceamt;
+
+    existingRow[16] = data.month1Amount;
+    existingRow[17] = data.month1Date;
+    existingRow[18] = data.month2Amount;
+    existingRow[19] = data.month2Date;
+    existingRow[20] = data.month3Amount;
+    existingRow[21] = data.month3Date;
+    existingRow[22] = data.month4Amount;
+    existingRow[23] = data.month4Date;
+    existingRow[26] = finalPaymentId;
+    existingRow[27] = data.invoiceUrl || existingRow[27];
+
+
+    paymentSheet
+      .getRange(data.rowNumber, 1, 1, existingRow.length)
+      .setValues([existingRow]);
+  }else {
+
+  // ✅ NEW ENTRY (First Time Registration)
+  paymentSheet.appendRow(rowData);
+}
+
+return ContentService
+  .createTextOutput(JSON.stringify({
+    success: true,
+    refId: payId,
+    registerid: newRegisterId
+  }))
+  .setMimeType(ContentService.MimeType.JSON);
+    }
+
+   
+    /* =====================================================
+       3️⃣ FORM SHEET LOGIC
+    ===================================================== */
+
+    const formSheetName = data.sheet || FORM_SHEET;
+    const formSheet = ss.getSheetByName(formSheetName);
+
+    /* DELETE */
+    if (data.action === "delete" && data.rowIndex != null) {
+      formSheet.deleteRow(Number(data.rowIndex));
+      return jsonResponse({ status: "deleted" });
+    }
+
+    /* DATE FORMAT */
+    let dateOnly = "";
+    if (data.date1) {
+      dateOnly = Utilities.formatDate(
+        new Date(data.date1),
+        "Asia/Kolkata",
+        "dd-MM-yyyy"
+      );
+    }
+
+    /* UPDATE */
+    if (data.action === "update" && data.rowIndex != null) {
+
+      const r = Number(data.rowIndex);
+
+      if (data.image) {
+        const imageUrl = saveImage(data.image);
+        formSheet.getRange(r, 15).setValue(imageUrl);
+      }
+
+      formSheet.getRange(r, 1).setValue(data.enquirynumber || "");
+      formSheet.getRange(r, 2).setValue(dateOnly);
+      formSheet.getRange(r, 3).setValue(data.studentsname || "");
+      formSheet.getRange(r, 4).setValue(data.contactnumber || "");
+      formSheet.getRange(r, 5).setValue(data.emailid || "");
+      formSheet.getRange(r, 6).setValue(data.address || "");
+      formSheet.getRange(r, 7).setValue(data.about || "");
+      formSheet.getRange(r, 8).setValue(data.other2 || "");
+      formSheet.getRange(r, 9).setValue(data.courses || "");
+      formSheet.getRange(r,10).setValue(data.other4 || "");
+      formSheet.getRange(r,11).setValue(data.qualify1 || "");
+      formSheet.getRange(r,12).setValue(data.college1 || "");
+      formSheet.getRange(r,13).setValue(data.year1 || "");
+      formSheet.getRange(r,14).setValue(data.specify1 || "");
+
+      return jsonResponse({ status: "updated" });
+    }
+
+    /* INSERT */
+    const imageUrl = data.image ? saveImage(data.image) : "";
+
+    formSheet.appendRow([
+      data.enquirynumber || "",
+      dateOnly,
+      data.studentsname || "",
+      data.contactnumber || "",
+      data.emailid || "",
+      data.address || "",
+      data.about || "",
+      data.other2 || "",
+      data.courses || "",
+      data.other4 || "",
+      data.qualify1 || "",
+      data.college1 || "",
+      data.year1 || "",
+      data.specify1 || "",
+      imageUrl
+    ]);
+
+    return jsonResponse({ status: "success" });
+
+  } catch (err) {
+    return jsonResponse({ success: false, error: err.toString() });
+  }
+}
+
+
+/* ---------- GET ---------- */
+function doGet(e) {
+
+  try {
+
+    const ss = SpreadsheetApp.openById(SPREADSHEET_ID);
+    const action = e.parameter.action;
+    if (action === "getNewRegisterId") {
+      const sheet = ss.getSheetByName(BILL_SHEET);
+     const newId = generateRegisterId(sheet);
+      return ContentService.createTextOutput(newId);
+  }
+
+    /* =====================================================
+       1️⃣ DROPDOWN - FETCH NAMES
+    ===================================================== */
+    if (action === 'names') {
+
+      const sheet = ss.getSheetByName('Enquiry');
+
+      if (!sheet) return jsonResponse({ error: 'Sheet "Enquiry" not found' });
+
+      const data = sheet.getDataRange().getValues();
+      if (data.length < 2) return jsonResponse([]);
+
+      const names = data.slice(1)
+        .map(r => r[1]) // Column B
+        .filter(n => n && n.toString().trim() !== "");
+
+      return jsonResponse([...new Set(names)]);
+    }
+
+    /* =====================================================
+       2️⃣ FETCH COURSE DATA
+    ===================================================== */
+    if (action === 'courses' || action === 'courseData') {
+
+      const sheet = ss.getSheetByName('fees');
+      if (!sheet) return jsonResponse({ error: 'Sheet "fees" not found' });
+
+      const data = sheet.getDataRange().getValues();
+      if (data.length < 2) return jsonResponse([]);
+
+      const feeMap = data.slice(1).map(r => ({
+        name: r[0],
+        id: r[1],
+        fee: r[2]
+      })).filter(r => r.name);
+
+      return jsonResponse(feeMap);
+    }
+
+    /* =====================================================
+       3️⃣ FETCH ENQUIRY DETAILS
+    ===================================================== */
+    if (action === 'enquiry') {
+
+      const name = e.parameter.name;
+      const sheet = ss.getSheetByName('Enquiry');
+      if (!sheet) return jsonResponse({ error: 'Sheet not found' });
+
+      const data = sheet.getDataRange().getValues();
+      const row = data.find(r => r[1] === name);
+
+      if (row) {
+        return jsonResponse({
+          enquiryNumber: row[0],
+          contact: row[2],
+          email: row[3],
+          address: row[4],
+          course: row[5]
+        });
+      }
+
+      return jsonResponse({ error: 'Student not found' });
+    }
+
+    /* =====================================================
+       4️⃣ DEFAULT → FETCH FORM / BILL DATA
+    ===================================================== */
+
+    const sheetName = e.parameter.sheet || FORM_SHEET;
+    const sheet = ss.getSheetByName(sheetName);
+
+    if (!sheet) return jsonResponse({ error: 'Sheet not found: ' + sheetName });
+
+    const data = sheet.getDataRange().getValues();
+
+    // Date format fix
+    for (let i = 1; i < data.length; i++) {
+
+      // FORM SHEET DATE
+      if (sheetName === FORM_SHEET && data[i][1]) {
+        data[i][1] = Utilities.formatDate(
+          new Date(data[i][1]),
+          "Asia/Kolkata",
+          "dd-MM-yyyy"
+        );
+      }
+
+      // BILL SHEET DATE COLUMNS
+      if (sheetName === BILL_SHEET) {
+
+        const dateCols = [0, 15, 17, 19, 21,23];
+
+
+        dateCols.forEach(col => {
+          if (data[i][col]) {
+            data[i][col] = Utilities.formatDate(
+              new Date(data[i][col]),
+              "Asia/Kolkata",
+              "dd-MM-yyyy"
+            );
+          }
+        });
+      }
+    }
+
+    let jsonData;
+
+    if (sheetName === BILL_SHEET) {
+
+      jsonData = data.slice(1).map((row, index) => ({
+
+
+        registerdate: row[0],
+        registerid: row[1],
+        enquirynumber: row[2],
+        name: row[3],
+        contactno: row[4],
+        email: row[5],
+        address: row[6],
+        coursename: row[7],
+        coursefees: row[8],
+        discount: row[9],
+        finalfee: row[10],
+        cashPaid: row[11],
+        paymenttype: row[12],
+        paymentmethod: row[13],
+        advanceamount:row[14],
+        advancedate:row[15],
+        month1amount: row[16],
+        month1date: row[17],
+        month2amount: row[18],
+        month2date: row[19],
+        month3amount: row[20],
+        month3date: row[21],
+        month4amount: row[22],
+        month4date: row[23],
+        feespaid: row[24],
+        balanceamt: row[25],
+        paymentid: row[26],
+        rowNumber: index + 2
+
+
+      }));
+
+    } else {
+      jsonData = data;
+    }
+
+    // Single row fetch
+    if (e.parameter.rowIndex) {
+  const r = Number(e.parameter.rowIndex) - 1;
+  if (jsonData[r]) {
+    return jsonResponse([jsonData[r]]);
+  }
+  return jsonResponse([]);
+}
+    return jsonResponse(jsonData);
+
+  } catch (err) {
+    return jsonResponse({ error: err.toString() });
+  }
+}
+function jsonResponse(obj) {
+  return ContentService
+    .createTextOutput(JSON.stringify(obj))
+    .setMimeType(ContentService.MimeType.JSON);
+}
+
+
+
+
